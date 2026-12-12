@@ -140,7 +140,8 @@ def plot_optuna(study: optuna.Study, directory: Path, prefix: str) -> list[Path]
     from optuna.visualization import matplotlib as ov
 
     paths = []
-    with warnings.catch_warnings():
+    # Optuna switches the global style to ggplot; rc_context restores ours afterwards.
+    with warnings.catch_warnings(), plt.rc_context():
         # The matplotlib backend of optuna.visualization is flagged experimental.
         warnings.simplefilter("ignore", optuna.exceptions.ExperimentalWarning)
         ax = ov.plot_optimization_history(study)
