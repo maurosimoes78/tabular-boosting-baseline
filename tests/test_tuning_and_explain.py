@@ -3,7 +3,7 @@ import optuna
 import pytest
 
 from tabboost.evaluation import StratifiedCVEvaluator
-from tabboost.explain import explain, transformed_frame
+from tabboost.explain import explain, positive_class_values, transformed_frame
 from tabboost.models import ModelFactory
 from tabboost.pipeline import BalancedReweighting, fit_pipeline
 from tabboost.tuning import OptunaTuner, PruningObserver
@@ -58,3 +58,31 @@ def test_tree_shap_is_additive_for_xgboost(split):
     margin = model.predict(rows, output_margin=True)
     reconstructed = explainer.shap_values(rows).sum(axis=1) + explainer.expected_value
     assert np.allclose(reconstructed, margin, atol=1e-3)
+
+
+@pytest.mark.parametrize("name", ["lightgbm", "logreg"])
+def test_shap_is_additive_for_lightgbm_and_linear_models(name, split):
+    train, test = split
+    strategy = ModelFactory.create(name)
+    pipeline = fit_pipeline(strategy, train, strategy.default_params(), BalancedReweighting())
+    model = pipeline.named_steps["model"]
+    background = transformed_frame(pipeline, train.X).to_numpy()
+    rows = transformed_frame(pipeline, test.X).to_numpy()
+    explainer = strategy.shap_explainer(model, background)
+    values = positive_class_values(explainer.shap_values(rows))
+    base = np.ravel(explainer.expected_value)[-1]
+    if name == "lightgbm":
+        margin = model.predict(rows, raw_score=True)
+    else:
+        margin = model.decision_function(rows)
+    assert np.allclose(values.sum(axis=1) + base, margin, atol=1e-3)
+
+
+def test_positive_class_values_handles_every_layout():
+    rows, features = 5, 2  # two features is the case a shape-only check gets wrong
+    class0 = np.zeros((rows, features))
+    class1 = np.ones((rows, features))
+    assert np.array_equal(positive_class_values([class0, class1]), class1)
+    stacked = np.stack([class0, class1], axis=-1)
+    assert np.array_equal(positive_class_values(stacked), class1)
+    assert np.array_equal(positive_class_values(class1), class1)

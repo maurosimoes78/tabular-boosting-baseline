@@ -33,6 +33,16 @@ def transformed_frame(pipeline: Pipeline, X: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(preprocess.transform(X), columns=names)
 
 
+def positive_class_values(raw: np.ndarray | list[np.ndarray]) -> np.ndarray:
+    """SHAP values of class 1 as (rows, features), whatever layout the explainer used."""
+    if isinstance(raw, list):  # one (rows, features) array per class
+        return np.asarray(raw[-1])
+    values = np.asarray(raw)
+    if values.ndim == 3:  # (rows, features, classes)
+        return values[..., -1]
+    return values
+
+
 def explain(
     strategy: ModelStrategy,
     pipeline: Pipeline,
@@ -49,10 +59,8 @@ def explain(
     with warnings.catch_warnings():
         # SHAP warns that its LightGBM output layout changed; the shape is handled below.
         warnings.simplefilter("ignore", UserWarning)
-        values = np.asarray(explainer.shap_values(rows.to_numpy()))
-    # Some explainers return one array per class; keep the positive class.
-    if values.ndim == 3:
-        values = values[..., 1] if values.shape[-1] == 2 else values[1]
+        raw = explainer.shap_values(rows.to_numpy())
+    values = positive_class_values(raw)
     mean_abs = pd.Series(np.abs(values).mean(axis=0), index=names, name=strategy.name)
 
     return Explanation(
