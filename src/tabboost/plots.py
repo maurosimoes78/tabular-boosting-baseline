@@ -60,7 +60,7 @@ def _save(fig: plt.Figure, path: Path) -> Path:
     return path
 
 
-def plot_metric_comparison(summary: pd.DataFrame, path: Path) -> Path:
+def plot_metric_comparison(summary: pd.DataFrame, n_splits: int, path: Path) -> Path:
     """Small multiples, one panel per metric: CV mean with a ±1 std whisker per model.
 
     ``summary`` has a MultiIndex (model, metric) and columns ``mean``/``std``.
@@ -86,7 +86,7 @@ def plot_metric_comparison(summary: pd.DataFrame, path: Path) -> Path:
         ax.invert_yaxis()
         ax.set_xlim(0, 1.08)
         ax.grid(axis="y", visible=False)
-        ax.set_title(f"{metric.replace('_', '-').upper()} (5-fold CV)")
+        ax.set_title(f"{metric.replace('_', '-').upper()} ({n_splits}-fold CV)")
     return _save(fig, path)
 
 
@@ -139,14 +139,16 @@ def plot_optuna(study: optuna.Study, directory: Path, prefix: str) -> list[Path]
     """Optimisation history and hyperparameter importance (fANOVA) of one study."""
     from optuna.visualization import matplotlib as ov
 
-    warnings.filterwarnings("ignore", category=optuna.exceptions.ExperimentalWarning)
     paths = []
-    ax = ov.plot_optimization_history(study)
-    ax.set_title(f"{prefix}: optimisation history")
-    paths.append(_save(ax.figure, directory / f"{prefix}_optuna_history.png"))
-    completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
-    if len(completed) >= 2:
-        ax = ov.plot_param_importances(study)
-        ax.set_title(f"{prefix}: hyperparameter importance")
-        paths.append(_save(ax.figure, directory / f"{prefix}_optuna_param_importance.png"))
+    with warnings.catch_warnings():
+        # The matplotlib backend of optuna.visualization is flagged experimental.
+        warnings.simplefilter("ignore", optuna.exceptions.ExperimentalWarning)
+        ax = ov.plot_optimization_history(study)
+        ax.set_title(f"{prefix}: optimisation history")
+        paths.append(_save(ax.figure, directory / f"{prefix}_optuna_history.png"))
+        completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
+        if len(completed) >= 2:
+            ax = ov.plot_param_importances(study)
+            ax.set_title(f"{prefix}: hyperparameter importance")
+            paths.append(_save(ax.figure, directory / f"{prefix}_optuna_param_importance.png"))
     return paths

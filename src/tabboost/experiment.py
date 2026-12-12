@@ -78,7 +78,11 @@ class Experiment:
         cfg = self.config
         self.source = self.source or make_source(cfg)
         self.imbalance = IMBALANCE_POLICIES[cfg.imbalance]
-        self.cv = StratifiedCVEvaluator(n_splits=cfg.n_splits, seed=cfg.seed)
+        # Optuna selects on ``tuning_cv``; every reported CV score comes from
+        # ``report_cv``, a different fold assignment, so a tuned model's CV is not
+        # simply the score of its own winning trial.
+        self.tuning_cv = StratifiedCVEvaluator(n_splits=cfg.n_splits, seed=cfg.seed)
+        self.report_cv = StratifiedCVEvaluator(n_splits=cfg.n_splits, seed=cfg.seed + 1)
         self.out = Path(cfg.output_dir)
         self.out.mkdir(parents=True, exist_ok=True)
         data = self.source.load()
@@ -104,7 +108,7 @@ class Experiment:
         strategy = self.strategy(name)
         params = dict(params if params is not None else strategy.default_params())
         start = time.perf_counter()
-        cv_result = self.cv.evaluate(strategy, self.train, params, self.imbalance)
+        cv_result = self.report_cv.evaluate(strategy, self.train, params, self.imbalance)
         holdout, stacked = HoldoutEvaluator.stack(self.train, self.test)
         test_result = holdout.evaluate(strategy, stacked, params, self.imbalance)
         elapsed = time.perf_counter() - start
@@ -128,7 +132,7 @@ class Experiment:
         cfg = self.config
         strategy = self.strategy(name)
         tuner = OptunaTuner(
-            self.cv, self.imbalance, metric=cfg.metric, n_trials=cfg.n_trials, seed=cfg.seed
+            self.tuning_cv, self.imbalance, metric=cfg.metric, n_trials=cfg.n_trials, seed=cfg.seed
         )
         result = tuner.tune(strategy, self.train)
         plots.plot_optuna(result.study, self.out, name)
@@ -179,7 +183,9 @@ class Experiment:
         latest = {r.model: r for r in self.reports if not r.tuned}
         tuned = {r.model: r for r in self.reports if r.tuned}
         if latest:
-            plots.plot_metric_comparison(_cv_frame(latest.values()), self.out / "cv_comparison.png")
+            plots.plot_metric_comparison(
+                _cv_frame(latest.values()), self.config.n_splits, self.out / "cv_comparison.png"
+            )
         final = {**latest, **tuned}
         plots.plot_curves(
             {m: self._test_predictions[(m, final[m].tuned)] for m in final},

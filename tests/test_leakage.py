@@ -4,11 +4,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tabboost.data import Dataset
+from tabboost.data import Dataset, SyntheticSource
 from tabboost.evaluation import HoldoutEvaluator, StratifiedCVEvaluator
+from tabboost.experiment import Experiment, ExperimentConfig
 from tabboost.models import ModelFactory
 from tabboost.pipeline import BalancedReweighting, NoReweighting
-from tabboost.tuning import OptunaTuner
 
 
 def test_folds_are_disjoint_stratified_and_cover_every_row(dataset):
@@ -44,9 +44,12 @@ def test_class_weight_is_computed_per_training_fold(dataset):
     strategy = ModelFactory.create("xgboost")
     params = {"n_estimators": 20, "max_depth": 2}
     result = evaluator.evaluate(strategy, dataset, params, BalancedReweighting())
+    full_ratio = (dataset.y == 0).sum() / (dataset.y == 1).sum()
     for pipeline, (train_idx, _) in zip(result.pipelines, evaluator.splits(dataset), strict=True):
         y_train = dataset.y.iloc[train_idx]
         expected = (y_train == 0).sum() / (y_train == 1).sum()
+        # Otherwise the check below could not tell fold-local from global weights.
+        assert expected != pytest.approx(full_ratio, rel=1e-6)
         assert pipeline.named_steps["model"].get_params()["scale_pos_weight"] == pytest.approx(
             expected
         )
@@ -84,21 +87,25 @@ def test_shuffled_labels_score_like_chance(dataset):
     assert result.mean("pr_auc") < dataset.positive_rate + 0.08
 
 
-def test_tuning_never_sees_the_test_set(split):
-    train, test = split
+def test_tuning_never_sees_the_test_set(tmp_path):
+    """Drive the real experiment and record every row the tuner evaluates."""
+    config = ExperimentConfig(
+        dataset="synthetic", models=("logreg",), n_splits=3, n_trials=3, output_dir=tmp_path
+    )
+    experiment = Experiment(config, source=SyntheticSource(n_samples=400, seed=3))
+    test_rows = experiment.test.X
+    seen: list[int] = []
 
     class RecordingEvaluator(StratifiedCVEvaluator):
-        lengths: list[int] = []
-
         def evaluate(self, strategy, data, params, imbalance, observers=()):
-            self.lengths.append(len(data.y))
-            assert data.X.merge(test.X, how="inner").empty
+            seen.append(len(data.y))
+            assert data.X.merge(test_rows, how="inner").empty
             return super().evaluate(strategy, data, params, imbalance, observers)
 
-    evaluator = RecordingEvaluator(n_splits=3, seed=0)
-    tuner = OptunaTuner(evaluator, NoReweighting(), n_trials=3, seed=0)
-    tuner.tune(ModelFactory.create("logreg"), train)
-    assert evaluator.lengths and set(evaluator.lengths) == {len(train.y)}
+    experiment.tuning_cv = RecordingEvaluator(n_splits=3, seed=0)
+    experiment.tune("logreg")
+    assert len(seen) == 3
+    assert set(seen) == {len(experiment.train.y)}
 
 
 def test_holdout_trains_on_train_rows_and_scores_test_rows(split):
