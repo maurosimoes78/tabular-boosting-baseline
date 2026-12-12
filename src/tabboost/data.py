@@ -139,7 +139,7 @@ def _typed_dataset(
     X = X.copy()
     numeric = tuple(c for c in X.columns if c not in categorical)
     for col in categorical:
-        X[col] = X[col].astype(str)
+        X[col] = X[col].map(lambda v: str(v) if pd.notna(v) else np.nan).astype(object)
     for col in numeric:
         X[col] = pd.to_numeric(X[col].astype(str), errors="coerce").astype(float)
     return Dataset(
